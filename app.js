@@ -51,20 +51,183 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add('hidden'), 3400);
 }
 
-async function api(path, options = {}) {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'Request failed');
+const DEMO_SCHOLARSHIPS = [
+  {
+    id: 'sch-stem-1',
+    title: 'Future Engineers & STEM Innovators Grant',
+    provider: 'National Tech & Education Fund',
+    category: 'STEM & Tech',
+    amount: 2500,
+    amountLabel: '$2,500',
+    renewable: true,
+    essayRequired: false,
+    estimatedMinutes: 15,
+    effortLevel: 'Quick',
+    daysLeft: 12,
+    deadline: '2026-12-08',
+    matchScore: 92,
+    summaryPlain: 'Supports undergraduate students in engineering, computer science, and applied sciences with no essay required.',
+    essaySummary: 'No essay required — short profile & transcript check only.',
+    eligibilityPlain: ['Enrolled full-time in an accredited college or university', 'Interest or coursework in STEM or engineering'],
+    checklistTemplate: ['Confirm enrollment status', 'Review eligibility items', 'Submit quick application'],
+    professorTip: 'Highlight hands-on lab work, projects, or coursework even if you are early in your degree.',
+    jargonNotes: [{ term: 'Renewable', plain: 'You can apply or qualify again in a following year if you still meet the rules.' }],
+    eligibilityChecks: [
+      { status: 'pass', label: 'STEM / Engineering friendly' },
+      { status: 'pass', label: 'No essay required' },
+      { status: 'info', label: 'Undergraduate students' }
+    ]
+  },
+  {
+    id: 'sch-access-2',
+    title: 'Plain-English Access & Tuition Bridge Award',
+    provider: 'Student Opportunity Alliance',
+    category: 'No Essay Needed',
+    amount: 1500,
+    amountLabel: '$1,500',
+    renewable: false,
+    essayRequired: false,
+    estimatedMinutes: 10,
+    effortLevel: 'Fast',
+    daysLeft: 5,
+    deadline: '2026-12-01',
+    matchScore: 84,
+    summaryPlain: 'Fast-turnaround award aimed at helping students cover books, exam fees, or tuition gaps.',
+    essaySummary: 'No long essay — quick eligibility questionnaire.',
+    eligibilityPlain: ['Open to current students across majors', 'Submitted before the deadline'],
+    checklistTemplate: ['Check deadline countdown', 'Complete short form', 'Save confirmation code'],
+    professorTip: 'Apply early so any missing document or detail can be fixed before the final day.',
+    jargonNotes: [],
+    eligibilityChecks: [
+      { status: 'pass', label: 'Open to any major' },
+      { status: 'pass', label: '10-minute setup' },
+      { status: 'warn', label: 'Due soon' }
+    ]
   }
-  return data;
+];
+
+function getStaticStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(`sc_static_${key}`);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function setStaticStorage(key, value) {
+  try {
+    localStorage.setItem(`sc_static_${key}`, JSON.stringify(value));
+  } catch {}
+}
+
+function staticApiFallback(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const body = options.body ? JSON.parse(options.body) : {};
+  const cleanPath = path.split('?')[0];
+
+  if (cleanPath === '/api/auth/me') {
+    return { user: getStaticStorage('user', null) };
+  }
+  if (cleanPath === '/api/auth/demo' || cleanPath === '/api/auth/login' || cleanPath === '/api/auth/register') {
+    const user = body.user || {
+      name: 'Maya Lin',
+      email: 'maya.lin@example.edu',
+      verification: { trustLevel: 'Verified Student' },
+      profile: { preferredFontSize: 'normal' }
+    };
+    setStaticStorage('user', user);
+    return { user };
+  }
+  if (cleanPath === '/api/auth/logout') {
+    setStaticStorage('user', null);
+    return { ok: true };
+  }
+  if (cleanPath === '/api/scholarships') {
+    const urlObj = new URL(path, 'https://example.local');
+    const q = (urlObj.searchParams.get('q') || '').toLowerCase();
+    const category = urlObj.searchParams.get('category') || 'All';
+    const noEssay = urlObj.searchParams.get('noEssay') === 'true';
+    const urgentOnly = urlObj.searchParams.get('urgentOnly') === 'true';
+    const sort = urlObj.searchParams.get('sort') || 'match';
+
+    let list = [...DEMO_SCHOLARSHIPS];
+    if (q) {
+      list = list.filter((s) =>
+        `${s.title} ${s.provider} ${s.summaryPlain} ${s.category}`.toLowerCase().includes(q)
+      );
+    }
+    if (category !== 'All') {
+      if (category === 'No Essay Needed') list = list.filter((s) => !s.essayRequired);
+      else if (category === 'Due Soon') list = list.filter((s) => s.daysLeft <= 14);
+      else list = list.filter((s) => s.category === category);
+    }
+    if (noEssay) list = list.filter((s) => !s.essayRequired);
+    if (urgentOnly) list = list.filter((s) => s.daysLeft <= 14);
+    if (sort === 'amount') list.sort((a, b) => b.amount - a.amount);
+    else if (sort === 'deadline') list.sort((a, b) => a.daysLeft - b.daysLeft);
+    else list.sort((a, b) => b.matchScore - a.matchScore);
+
+    return { scholarships: list };
+  }
+  if (cleanPath === '/api/applications') {
+    const apps = getStaticStorage('applications', []);
+    if (method === 'POST') {
+      const next = [...apps, { id: `app-${Date.now()}`, status: 'Saved', updatedAt: new Date().toISOString(), ...body }];
+      setStaticStorage('applications', next);
+      return { applications: next, application: next[next.length - 1] };
+    }
+    return { applications: apps };
+  }
+  if (cleanPath.startsWith('/api/applications/')) {
+    const id = cleanPath.split('/').pop();
+    let apps = getStaticStorage('applications', []);
+    if (method === 'PATCH' || method === 'PUT') {
+      apps = apps.map((a) => (a.id === id ? { ...a, ...body, updatedAt: new Date().toISOString() } : a));
+      setStaticStorage('applications', apps);
+    }
+    return { applications: apps };
+  }
+  if (cleanPath === '/api/notifications') {
+    const apps = getStaticStorage('applications', []);
+    const alerts = apps
+      .filter((a) => a.status !== 'Submitted' && a.status !== 'Awarded')
+      .map((a) => {
+        const sch = DEMO_SCHOLARSHIPS.find((s) => s.id === a.scholarshipId) || DEMO_SCHOLARSHIPS[0];
+        return {
+          title: sch.title,
+          amountLabel: sch.amountLabel,
+          status: a.status,
+          daysLeft: sch.daysLeft
+        };
+      })
+      .filter((x) => x.daysLeft <= 14);
+    return { alerts };
+  }
+  if (cleanPath === '/api/verify/inbox') {
+    return { messages: getStaticStorage('inbox', []) };
+  }
+  return {};
+}
+
+async function api(path, options = {}) {
+  try {
+    const res = await fetch(path, {
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Request failed');
+    }
+    return data;
+  } catch {
+    return staticApiFallback(path, options);
+  }
 }
 
 function openModal(id) {
