@@ -226,7 +226,11 @@ async function api(path, options = {}) {
     }
     return data;
   } catch {
-    return staticApiFallback(path, options);
+    try {
+      return staticApiFallback(path, options) || {};
+    } catch {
+      return {};
+    }
   }
 }
 
